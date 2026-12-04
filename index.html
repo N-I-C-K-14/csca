@@ -162,6 +162,21 @@ a.btn.pri{color:var(--sheet)}
 .sets span.has{color:var(--ink);border-color:var(--accent)}
 .sets small{display:block;font-size:10px;color:var(--muted)}
 .sets em{font-style:normal;font-size:11px;color:var(--accent)}
+/* result summary */
+.result{margin-top:22px;background:var(--sheet);border:1px solid var(--rule);border-top:4px solid var(--accent);padding:18px 20px;display:flex;flex-direction:column;gap:12px}
+.result h3{margin:0;font-family:var(--serif);font-size:18px}
+.result .rbig{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.result .rbig .mono{font-size:34px;font-weight:600}
+.result .rbig .mono:last-child{color:var(--accent)}
+.result .bar{margin:0;height:10px}
+.result .grade{margin:0;font-weight:700}
+.result .rbtns{display:flex;gap:8px;flex-wrap:wrap}
+.bt{display:grid;gap:6px;margin-top:4px}
+.bt h4{margin:0;font-size:13px;color:var(--muted);font-weight:700}
+.bt .row2{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;font-size:13px;align-items:center}
+.bt .row2 .bar{grid-column:1/-1;height:5px}
+.bt .row2.low b{color:var(--bad)}
+.wrongnote{margin-top:10px;font-size:13px;color:var(--bad)}
 </style>
 
 <div class="wrap" id="app"><p class="loading">正在加载…</p></div>
@@ -174,7 +189,7 @@ const SUBJ={cn:{name:"理科中文",file:"cn.json",info:"正式考试 80 题 · 
             ph:{name:"物理",file:"ph.json",info:"正式考试 48 题 · 60 分钟 · 禁止使用计算器",topics:"力学和电磁学约占 85–90%，另有热学、光学、振动与波"}};
 const KEYS=["A","B","C","D"];
 const DATA={}, loading={};
-let view={sub:null,set:null,idx:0,type:"全部",showExp:true,confirmReset:false};
+let view={sub:null,set:null,idx:0,type:"全部",showExp:true,confirmReset:false,wrongOnly:false};
 let store={};
 function load(){try{store=JSON.parse(localStorage.getItem("csca-v2")||"{}")}catch(e){store={}}}
 function save(){try{localStorage.setItem("csca-v2",JSON.stringify(store))}catch(e){}}
@@ -214,15 +229,43 @@ function home(){
 }
 
 function visible(){
-  const qs=DATA[view.sub][view.set-1];
-  return qs.map((q,i)=>i).filter(i=>view.type==="全部"||qs[i].t===view.type);
+  const qs=DATA[view.sub][view.set-1],a=ans(view.sub,view.set);
+  return qs.map((q,i)=>i).filter(i=>(view.type==="全部"||qs[i].t===view.type)&&(!view.wrongOnly||(a[i]!==undefined&&a[i]!==qs[i].a)));
+}
+// record an answer; when it completes the set, jump to the result summary
+function answer(i){
+  const qs=DATA[view.sub][view.set-1],a=ans(view.sub,view.set),was=Object.keys(a).length;
+  return function(k){
+    a[i]=k;save();cloudRecord(view.sub,view.set,i,k);quiz();
+    if(was+1===qs.length){const r=document.getElementById("result");if(r)r.scrollIntoView({behavior:"smooth",block:"start"})}
+  };
 }
 
 function quiz(){
   const sub=view.sub,s=view.set,qs=DATA[sub][s-1],a=ans(sub,s);
-  let list=visible(); if(!list.includes(view.idx))view.idx=list[0];
+  let list=visible(); if(!list.length&&view.wrongOnly){view.wrongOnly=false;list=visible()}
+  if(!list.includes(view.idx))view.idx=list[0];
   const pos=list.indexOf(view.idx),q=qs[view.idx],chosen=a[view.idx],answered=chosen!==undefined;
   let c=0,w=0;for(const i in a){qs[i].a===a[i]?c++:w++}
+  const total=qs.length,finished=c+w===total,pct=Math.round(c/total*100);
+  let result="";
+  if(finished){
+    const grade=pct>=90?"优秀 · ยอดเยี่ยม":pct>=75?"良好 · ดี":pct>=60?"及格 · ผ่าน":"继续加油 · สู้ต่อไป";
+    const bt=[...new Set(qs.map(x=>x.t))].map(t=>{let n=0,ok=0;qs.forEach((x,i)=>{if(x.t===t){n++;if(a[i]===x.a)ok++}});return {t,n,ok}}).sort((x,y)=>x.ok/x.n-y.ok/y.n);
+    const rows=bt.map(r=>`<div class="row2 ${r.ok/r.n<.6?"low":""}"><b>${esc(r.t)}</b><span class="mono">${r.ok}/${r.n}</span><div class="bar"><i class="g" style="width:${r.ok/r.n*100}%"></i><i class="r" style="width:${(r.n-r.ok)/r.n*100}%"></i></div></div>`).join("");
+    result=`<section class="result" id="result">
+      <h3>本套完成 · สรุปคะแนน</h3>
+      <div class="rbig"><span class="mono">${c}/${total}</span><span class="mono">${pct}%</span></div>
+      <div class="bar"><i class="g" style="width:${c/total*100}%"></i><i class="r" style="width:${w/total*100}%"></i></div>
+      <p class="grade">${grade}　<span class="muted" style="font-weight:400">答对 ${c} · 答错 ${w}</span></p>
+      <div class="rbtns">
+        <button class="btn pri" id="wrongbtn" ${w?"":"disabled"}>${view.wrongOnly?"显示全部题目":"只看错题（"+w+"）· ทบทวนข้อผิด"}</button>
+        <button class="btn" id="redo">重做本套</button>
+        ${s<10?`<button class="btn" id="nextset">下一套 →</button>`:""}
+      </div>
+      <div class="bt"><h4>按题型/考点 · แยกตามหัวข้อ（从弱到强）</h4>${rows}</div>
+    </section>`;
+  }
   const types=["全部",...new Set(qs.map(x=>x.t))];
   const chips=`<label for="typesel">按题型/考点筛选</label><select id="typesel">${types.map(t=>`<option value="${esc(t)}" ${view.type===t?"selected":""}>${t==="全部"?"全部 100 题":esc(t)+"（"+qs.filter(x=>x.t===t).length+" 题）"}</option>`).join("")}</select>`;
   const opts=q.o.map((o,i)=>{let cls="";if(answered){if(i===q.a)cls="right";else if(i===chosen)cls="wrong"}
@@ -241,6 +284,7 @@ function quiz(){
   </div>
   <div class="filters" style="grid-template-columns:repeat(3,1fr)">${tabs}</div>
   <div class="types">${chips}</div>
+  ${view.wrongOnly?`<p class="wrongnote">当前只显示错题 · กำลังแสดงเฉพาะข้อที่ผิด（点结果区的按钮可返回全部题目）</p>`:""}
   <article class="card">
     <div class="qhead"><span class="num">第 ${view.idx+1} 题</span><span class="tag ${sub}">${SUBJ[sub].name}</span><span>${esc(q.t)}</span></div>
     ${q.p?`<div class="passage">${rich(sub,q.p)}</div>`:""}
@@ -252,7 +296,8 @@ function quiz(){
     <button class="btn" id="prev" ${pos<=0?"disabled":""}>← 上一题</button>
     <button class="btn pri" id="next" ${pos>=list.length-1?"disabled":""}>下一题 →</button>
   </div>
-  <section class="sheet"><h3>答题卡${view.type==="全部"?"":" · "+esc(view.type)}</h3><div class="grid">${grid}</div></section>
+  <section class="sheet"><h3>答题卡${view.type==="全部"?"":" · "+esc(view.type)}${view.wrongOnly?" · 错题":""}</h3><div class="grid">${grid}</div></section>
+  ${result}
   <section class="summary">
     <div class="sum"><small>已答</small><span class="big">${c+w}/100</span></div>
     <div class="sum"><small>答对</small><span class="big" style="color:var(--ok)">${c}</span></div>
@@ -264,14 +309,17 @@ function quiz(){
   const go=i=>{view.idx=i;view.confirmReset=false;quiz();document.querySelector(".card").scrollIntoView({block:"nearest"})};
   app.querySelector("#back").onclick=()=>{location.hash=""};
   app.querySelectorAll("[data-sub]").forEach(b=>b.onclick=()=>{location.hash=b.dataset.sub+"-"+s});
-  app.querySelector("#typesel").onchange=e=>{view.type=e.target.value;view.idx=visible()[0];quiz()};
-  app.querySelectorAll(".opt").forEach(b=>b.onclick=()=>{a[view.idx]=+b.dataset.i;save();cloudRecord(sub,s,view.idx,a[view.idx]);quiz()});
+  app.querySelector("#typesel").onchange=e=>{view.type=e.target.value;if(!visible().length)view.wrongOnly=false;view.idx=visible()[0];quiz()};
+  app.querySelectorAll(".opt").forEach(b=>b.onclick=()=>answer(view.idx)(+b.dataset.i));
+  const wb=app.querySelector("#wrongbtn");if(wb)wb.onclick=()=>{view.wrongOnly=!view.wrongOnly;view.confirmReset=false;const l=visible();view.idx=l[0];quiz();window.scrollTo(0,0)};
+  const rd=app.querySelector("#redo");if(rd)rd.onclick=()=>{view.confirmReset=true;quiz();document.getElementById("app").querySelector(".confirm").scrollIntoView({block:"center"})};
+  const ns=app.querySelector("#nextset");if(ns)ns.onclick=()=>{location.hash=sub+"-"+(s+1)};
   app.querySelectorAll("[data-g]").forEach(b=>b.onclick=()=>go(+b.dataset.g));
   const tog=app.querySelector("#tog");if(tog)tog.onclick=()=>{view.showExp=!view.showExp;quiz()};
   app.querySelector("#prev").onclick=()=>go(list[pos-1]);
   app.querySelector("#next").onclick=()=>go(list[pos+1]);
   const r=app.querySelector("#reset");if(r)r.onclick=()=>{view.confirmReset=true;quiz()};
-  const y=app.querySelector("#yes");if(y)y.onclick=()=>{store[sub+s]={};save();cloudReset(sub,s);view.confirmReset=false;quiz()};
+  const y=app.querySelector("#yes");if(y)y.onclick=()=>{store[sub+s]={};save();cloudReset(sub,s);view.confirmReset=false;view.wrongOnly=false;view.idx=0;quiz();window.scrollTo(0,0)};
   const n=app.querySelector("#no");if(n)n.onclick=()=>{view.confirmReset=false;quiz()};
 }
 
@@ -283,7 +331,7 @@ function route(){
     const sub=m[1],s=+m[2];
     document.getElementById("app").innerHTML='<p class="loading">正在加载题目…</p>';
     getData(sub).then(()=>{
-      if(view.sub!==sub||view.set!==s){view.sub=sub;view.set=s;view.idx=0;view.type="全部";view.confirmReset=false}
+      if(view.sub!==sub||view.set!==s){view.sub=sub;view.set=s;view.idx=0;view.type="全部";view.confirmReset=false;view.wrongOnly=false}
       quiz();window.scrollTo(0,0);
     }).catch(()=>{loading[sub]=null;document.getElementById("app").innerHTML='<p class="loading">题目加载失败，请刷新页面重试。</p>'});
   } else home();
@@ -294,7 +342,7 @@ document.addEventListener("keydown",e=>{
   if(e.key==="ArrowRight"&&p<l.length-1){view.idx=l[p+1];quiz()}
   if(e.key==="ArrowLeft"&&p>0){view.idx=l[p-1];quiz()}
   const k="abcd".indexOf(e.key.toLowerCase());
-  if(k>=0&&a[view.idx]===undefined){a[view.idx]=k;save();cloudRecord(view.sub,view.set,view.idx,k);quiz()}
+  if(k>=0&&a[view.idx]===undefined)answer(view.idx)(k);
 });
 load();
 window.addEventListener("hashchange",route);
